@@ -7,12 +7,20 @@ from pydantic import BaseModel
 
 from ..config import get_index, get_runs_root, get_storage
 from ..domain.models import Table
+from ..domain.paths import safe_resolve
 from ..domain.read_table import read_table
 from ..ports.index_port import IndexPort
 from ..ports.storage_port import StoragePort
 from .errors import ApiError
 
 router = APIRouter()
+
+
+def _safe_run_dir(runs_root: Path, project: str, run: str) -> Path:
+    try:
+        return safe_resolve(runs_root, project, run)
+    except ValueError as error:
+        raise ApiError(400, "INVALID_PATH", str(error))
 
 
 def rename_names(
@@ -45,11 +53,13 @@ def get_run(project: str, run: str, storage: StoragePort = Depends(get_storage))
         return read_table(f"{project}.{run}", storage)
     except FileNotFoundError:
         raise ApiError(404, "RUN_NOT_FOUND", f"run {project}/{run} does not exist")
+    except ValueError as error:
+        raise ApiError(400, "INVALID_PATH", str(error))
 
 
 @router.delete("/api/runs/{project}/{run}")
 def delete_run(project: str, run: str, runs_root: Path = Depends(get_runs_root)) -> dict:
-    run_dir = runs_root / project / run
+    run_dir = _safe_run_dir(runs_root, project, run)
     if not run_dir.is_dir():
         raise ApiError(404, "RUN_NOT_FOUND", f"run {project}/{run} does not exist")
     shutil.rmtree(run_dir)
@@ -60,12 +70,14 @@ def delete_run(project: str, run: str, runs_root: Path = Depends(get_runs_root))
 def rename_runs(req: RenameRequest, runs_root: Path = Depends(get_runs_root)) -> dict:
     renamed = {}
     for ref in req.run_refs:
+        if "/" not in ref:
+            raise ApiError(400, "INVALID_PATH", f"invalid run ref: {ref!r}")
         project, run = ref.split("/", 1)
         new_run = rename_names([run], req.prefix, req.suffix, req.find, req.replace)[0]
         if new_run == run:
             continue
-        src = runs_root / project / run
-        dst = runs_root / project / new_run
+        src = _safe_run_dir(runs_root, project, run)
+        dst = _safe_run_dir(runs_root, project, new_run)
         if not src.is_dir():
             raise ApiError(404, "RUN_NOT_FOUND", f"run {ref} does not exist")
         if dst.exists():

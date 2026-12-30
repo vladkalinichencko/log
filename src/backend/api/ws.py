@@ -9,9 +9,9 @@ router = APIRouter()
 async def websocket_endpoint(websocket: WebSocket):
     await websocket.accept()
     transport = websocket.app.state.transport
-    await websocket.send_json({"type": "hello", "runs_root": str(get_runs_root())})
-    transport.add(websocket)
     try:
+        await websocket.send_json({"type": "hello", "runs_root": str(get_runs_root())})
+        transport.add(websocket)
         while True:
             message = await websocket.receive_json()
             if message.get("type") == "subscribe":
@@ -20,4 +20,6 @@ async def websocket_endpoint(websocket: WebSocket):
             else:
                 await websocket.send_json({"type": "error", "message": f"unknown message {message.get('type')!r}"})
     except WebSocketDisconnect:
+        pass
+    finally:
         transport.remove(websocket)

@@ -1,6 +1,7 @@
 import asyncio
 import base64
 import json
+import os
 from pathlib import Path
 from typing import cast
 
@@ -12,15 +13,24 @@ from pywebpush import WebPushException, webpush
 from .json_store import save_document
 
 PUSH_DOCUMENT = "push"
+VAPID_KEY_FILE = "vapid_private_key.pem"
 VAPID_CONTACT = "https://github.com"
 GONE = {404, 410}
 PUSH_TIMEOUT_SECONDS = 10
 
 
+def _default_key_path(runs_root: Path) -> Path:
+    configured = os.environ.get("LOG_VAPID_KEY_PATH")
+    if configured:
+        return Path(configured)
+    return runs_root.resolve().parent / ".log-state" / VAPID_KEY_FILE
+
+
 class WebPushTransport:
 
-    def __init__(self, runs_root: Path):
+    def __init__(self, runs_root: Path, key_path: Path | None = None):
         self.runs_root = runs_root
+        self.key_path = key_path if key_path is not None else _default_key_path(runs_root)
 
     def public_key(self) -> str:
         public_key = cast(EllipticCurvePublicKey, self._vapid().public_key)
@@ -30,12 +40,12 @@ class WebPushTransport:
     def subscribe(self, subscription: dict) -> None:
         document = self._document()
         others = [saved for saved in document["subscriptions"] if saved["endpoint"] != subscription["endpoint"]]
-        save_document(self.runs_root, PUSH_DOCUMENT, {**document, "subscriptions": [*others, subscription]})
+        save_document(self.runs_root, PUSH_DOCUMENT, {"subscriptions": [*others, subscription]})
 
     def unsubscribe(self, endpoint: str) -> None:
         document = self._document()
         kept = [saved for saved in document["subscriptions"] if saved["endpoint"] != endpoint]
-        save_document(self.runs_root, PUSH_DOCUMENT, {**document, "subscriptions": kept})
+        save_document(self.runs_root, PUSH_DOCUMENT, {"subscriptions": kept})
 
     async def push(self, event: dict) -> None:
         if event["type"] != "alert":
@@ -50,12 +60,38 @@ class WebPushTransport:
                     self.unsubscribe(subscription["endpoint"])
 
     def _vapid(self) -> Vapid02:
-        return Vapid02.from_pem(self._document()["vapid_private_key"].encode())
+        pem = self._load_or_migrate_key()
+        if pem is None:
+            vapid = Vapid02()
+            vapid.generate_keys()
+            pem = vapid.private_pem()
+            self._save_key(pem)
+            return vapid
+        return Vapid02.from_pem(pem)
 
-    def _document(self) -> dict:
+    def _load_or_migrate_key(self) -> bytes | None:
+        if self.key_path.exists():
+            return self.key_path.read_bytes()
         path = self.runs_root / f"{PUSH_DOCUMENT}.json"
         if path.exists():
-            return json.loads(path.read_text())
-        vapid = Vapid02()
-        vapid.generate_keys()
-        return save_document(self.runs_root, PUSH_DOCUMENT, {"vapid_private_key": vapid.private_pem().decode(), "subscriptions": []})
+            legacy = json.loads(path.read_text()).get("vapid_private_key")
+            if legacy:
+                pem = legacy.encode()
+                self._save_key(pem)
+                return pem
+        return None
+
+    def _save_key(self, pem: bytes) -> None:
+        self.key_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        fd = os.open(self.key_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "wb") as f:
+            f.write(pem)
+            f.flush()
+            os.fsync(f.fileno())
+
+    def _document(self) -> dict:
+        self._load_or_migrate_key()
+        path = self.runs_root / f"{PUSH_DOCUMENT}.json"
+        if path.exists():
+            return {"subscriptions": json.loads(path.read_text()).get("subscriptions", [])}
+        return {"subscriptions": []}

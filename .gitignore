@@ -11,6 +11,7 @@ frontend/dist/
 
 # Run data (observability output, never source)
 runs/
+.log-state/
 
 # OS
 .DS_Store

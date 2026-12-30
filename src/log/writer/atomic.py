@@ -7,14 +7,18 @@ from pathlib import Path
 def atomic_write_bytes(path: Path, data: bytes) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp_path = tempfile.mkstemp(dir=path.parent, suffix=".tmp")
+    file_obj = None
     try:
-        os.write(fd, data)
-        os.close(fd)
+        file_obj = os.fdopen(fd, "wb")
+        with file_obj:
+            file_obj.write(data)
+            file_obj.flush()
+            os.fsync(file_obj.fileno())
         os.replace(tmp_path, path)
-    except Exception:
-        os.close(fd)
-        if Path(tmp_path).exists():
-            Path(tmp_path).unlink()
+    except BaseException:
+        if file_obj is None:
+            os.close(fd)
+        Path(tmp_path).unlink(missing_ok=True)
         raise
 
 

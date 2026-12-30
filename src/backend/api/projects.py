@@ -5,6 +5,7 @@ from pydantic import BaseModel
 
 from ..adapters.json_store import save_document
 from ..config import get_runs_root
+from ..domain.paths import safe_resolve
 from ..domain.project_settings import PROJECT_SETTINGS_FILE, read_project_settings
 from .errors import ApiError
 
@@ -17,7 +18,10 @@ class ProjectSettings(BaseModel):
 
 
 def _project_dir(project: str, runs_root: Path) -> Path:
-    project_dir = runs_root / project
+    try:
+        project_dir = safe_resolve(runs_root, project)
+    except ValueError as error:
+        raise ApiError(400, "INVALID_PATH", str(error))
     if not project_dir.is_dir():
         raise ApiError(404, "PROJECT_NOT_FOUND", f"project {project!r} does not exist")
     return project_dir

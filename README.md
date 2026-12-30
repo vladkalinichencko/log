@@ -44,5 +44,5 @@ npm run dev
 ## Structure
 
 - `src/log/` - Training-side toolkit
-- `src/backend/` - Read-only observability server
+- `src/backend/` - Observability server (queries, live WebSocket updates, and mutating endpoints for deleting/renaming runs and saving views, workspaces, project settings, and push subscriptions under `LOG_RUNS_ROOT`; VAPID private key is stored outside `runs_root` or at `LOG_VAPID_KEY_PATH`)
 - `frontend/` - React SPA

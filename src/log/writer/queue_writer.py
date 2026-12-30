@@ -88,6 +88,8 @@ class WriterThread:
             self.thread.join()
 
     def enqueue(self, job: WriteJob) -> None:
+        if isinstance(job, TensorJob) and isinstance(job.tensor, torch.Tensor):
+            job.tensor = job.tensor.detach().cpu()
         self.queue.put(job)
 
     def _run(self) -> None:

@@ -18,4 +18,7 @@ class WebSocketTransport:
     async def push(self, event: dict) -> None:
         for socket, runs in list(self.subscriptions.items()):
             if not runs or event["run"] in runs:
-                await socket.send_json(event)
+                try:
+                    await socket.send_json(event)
+                except Exception:
+                    self.remove(socket)
